@@ -1,3 +1,4 @@
+import { createFSM } from "xstate/fsm";
 import { verifyDirectResponse } from "./proof";
 import type { DirectInvite, DirectResponse } from "./types";
 
@@ -5,8 +6,17 @@ export type ConsumeDirectResponseResult =
   | { ok: true; answerSdp: string }
   | { ok: false; reason: "consumed" | "expired" | "invalid-response" };
 
+const responseMachine = createFSM({
+  initial: "open",
+  states: {
+    open: { on: { verify: { target: "verifying" } } },
+    verifying: { on: { reject: { target: "open" }, accept: { target: "consumed" } } },
+    consumed: {},
+  },
+});
+
 export class DirectInviteSlot {
-  private state: "open" | "verifying" | "consumed" = "open";
+  private state = responseMachine.initialState;
 
   constructor(
     readonly invite: DirectInvite,
@@ -14,24 +24,24 @@ export class DirectInviteSlot {
   ) {}
 
   get consumed() {
-    return this.state === "consumed";
+    return this.state.value === "consumed";
   }
 
   async consume(response: DirectResponse): Promise<ConsumeDirectResponseResult> {
-    if (this.state !== "open") return { ok: false, reason: "consumed" };
+    if (this.state.value !== "open") return { ok: false, reason: "consumed" };
     if (this.invite.expiresAt !== undefined && this.nowSeconds() >= this.invite.expiresAt) {
       return { ok: false, reason: "expired" };
     }
-    this.state = "verifying";
+    [this.state] = responseMachine.transition(this.state, { type: "verify" });
     try {
       if (!await verifyDirectResponse(this.invite, response)) {
-        this.state = "open";
+        [this.state] = responseMachine.transition(this.state, { type: "reject" });
         return { ok: false, reason: "invalid-response" };
       }
-      this.state = "consumed";
+      [this.state] = responseMachine.transition(this.state, { type: "accept" });
       return { ok: true, answerSdp: response.answerSdp };
     } catch {
-      this.state = "open";
+      [this.state] = responseMachine.transition(this.state, { type: "reject" });
       return { ok: false, reason: "invalid-response" };
     }
   }

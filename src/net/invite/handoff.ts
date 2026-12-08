@@ -23,7 +23,7 @@ export function directHandoffChannelName(sessionId: Uint8Array) {
 }
 
 export class DirectResponseReceiver {
-  private readonly channel: BroadcastChannel;
+  private channel: BroadcastChannel | null;
 
   constructor(
     sessionId: Uint8Array,
@@ -36,7 +36,8 @@ export class DirectResponseReceiver {
   }
 
   close() {
-    this.channel.close();
+    this.channel?.close();
+    this.channel = null;
   }
 
   private async receive(value: unknown) {
@@ -53,7 +54,7 @@ export class DirectResponseReceiver {
       accepted: result.accepted,
       ...(result.message === undefined ? {} : { message: result.message }),
     };
-    this.channel.postMessage(acknowledgement);
+    this.channel?.postMessage(acknowledgement);
   }
 }
 

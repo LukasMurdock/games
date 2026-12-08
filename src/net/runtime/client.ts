@@ -1,3 +1,4 @@
+import { createFSM } from "xstate/fsm";
 import { GameNetCodec } from "../protocol/codec";
 import {
   DisconnectCode,
@@ -10,6 +11,18 @@ import {
 } from "../protocol/messages";
 import { validateWelcome } from "../protocol/negotiation";
 import type { PeerConnection } from "../transport/peer";
+
+const close = { target: "closed" } as const;
+const clientMachine = createFSM({
+  initial: "idle",
+  states: {
+    idle: { on: { start: { target: "negotiating" }, requestClose: { target: "closing" }, close } },
+    negotiating: { on: { welcome: { target: "connected" }, requestClose: { target: "closing" }, close } },
+    connected: { on: { requestClose: { target: "closing" }, close } },
+    closing: { on: { close } },
+    closed: {},
+  },
+});
 
 export type ClientRuntimeState = "idle" | "negotiating" | "connected" | "closed";
 
@@ -37,8 +50,10 @@ export class ClientRuntime<Input, Snapshot, Event> {
   private readonly pongHandlers = new Set<(requestId: number) => void>();
   private readonly errorHandlers = new Set<(error: ClientRuntimeError) => void>();
   private readonly closeHandlers = new Set<() => void>();
-  private currentState: ClientRuntimeState = "idle";
-  private closeEmitted = false;
+  private lifecycle = clientMachine.initialState;
+  private get currentState(): ClientRuntimeState {
+    return this.lifecycle.value === "closing" ? "closed" : this.lifecycle.value;
+  }
   private nextInputSequence = 0;
   private selectedFeatures: number[] = [];
   private assignedPlayerId: string | null = null;
@@ -76,8 +91,8 @@ export class ClientRuntime<Input, Snapshot, Event> {
 
   start(): void {
     if (this.currentState !== "idle") throw new Error("ClientRuntime can only start once.");
-    this.setState("negotiating");
-    this.peer.sendReliable(this.codec.encode(this.hello));
+    this.transition({ type: "start" });
+    if (this.lifecycle.value === "negotiating") this.peer.sendReliable(this.codec.encode(this.hello));
   }
 
   sendInput(input: Input): number {
@@ -95,8 +110,9 @@ export class ClientRuntime<Input, Snapshot, Event> {
   }
 
   close(): void {
-    if (this.currentState === "closed") return;
-    if (this.currentState === "connected") {
+    const wasConnected = this.currentState === "connected";
+    if (!this.transition({ type: "requestClose" })) return;
+    if (wasConnected) {
       try {
         this.peer.sendReliable(this.codec.encode({
           type: "disconnect",
@@ -133,7 +149,7 @@ export class ClientRuntime<Input, Snapshot, Event> {
 
   onClose(handler: () => void): void {
     this.closeHandlers.add(handler);
-    if (this.closeEmitted) handler();
+    if (this.lifecycle.value === "closed") handler();
   }
 
   private receive(bytes: Uint8Array, channel: "reliable" | "realtime") {
@@ -197,7 +213,7 @@ export class ClientRuntime<Input, Snapshot, Event> {
     }
     this.assignedPlayerId = validation.playerId;
     this.selectedFeatures = validation.features;
-    this.setState("connected");
+    this.transition({ type: "welcome" });
   }
 
   private receiveProtocolError(error: ProtocolErrorMessage) {
@@ -217,16 +233,19 @@ export class ClientRuntime<Input, Snapshot, Event> {
     for (const handler of this.errorHandlers) handler(error);
   }
 
-  private setState(state: ClientRuntimeState) {
-    if (this.currentState === state) return;
-    this.currentState = state;
-    for (const handler of this.stateHandlers) handler(state);
+  private transition(event: Parameters<typeof clientMachine.transition>[1]) {
+    const [next] = clientMachine.transition(this.lifecycle, event);
+    if (next === this.lifecycle) return false;
+    const previousState = this.currentState;
+    this.lifecycle = next;
+    if (this.currentState !== previousState) {
+      for (const handler of this.stateHandlers) handler(this.currentState);
+    }
+    return true;
   }
 
   private finishClose() {
-    if (this.closeEmitted) return;
-    this.closeEmitted = true;
-    this.setState("closed");
+    if (!this.transition({ type: "close" })) return;
     for (const handler of this.closeHandlers) handler();
   }
 }

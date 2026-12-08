@@ -1,3 +1,4 @@
+import { hostPlayMachine } from "./session-machines";
 import type { DrivingWorldQuery } from "../core/world-query";
 import type { DrivingProfile } from "../driving-profiles";
 import {
@@ -119,10 +120,8 @@ export type AuthoritativeDrivingState = {
   pendingEvents: AuthoritativeDrivingEvent[];
   availableSpawns: number[];
   carRadius: number;
-  configurationEpoch: number;
-  paused: boolean;
+  play: typeof hostPlayMachine.initialState;
   readyPlayers: Set<string>;
-  awaitingReadiness: boolean;
   chase: ChaseRuntimeState | null;
 };
 
@@ -158,10 +157,8 @@ export const authoritativeDrivingSimulation: GameSimulation<
       pendingEvents: [],
       availableSpawns: config.spawns.map((_, index) => index),
       carRadius,
-      configurationEpoch: 0,
-      paused: false,
+      play: hostPlayMachine.initialState,
       readyPlayers: new Set(),
-      awaitingReadiness: false,
       chase: config.modeId === "chase" ? createChaseState() : null,
     };
   },
@@ -170,17 +167,7 @@ export const authoritativeDrivingSimulation: GameSimulation<
     if (state.players.has(playerId)) throw new Error(`Player already exists: ${playerId}.`);
     const spawnIndex = state.availableSpawns.shift();
     if (spawnIndex === undefined) throw new Error("No authoritative driving spawn remains.");
-    const spawn = state.config.spawns[spawnIndex];
-    const playerWorld: DrivingWorldQuery = { ...state.config.world, spawn };
-    let vehicle: DrivingVehicleSimulation;
-    vehicle = createDrivingVehicleSimulation({
-      world: playerWorld,
-      profile: state.config.profile,
-      controlMode: state.config.controlMode,
-      onEvent: (event) => enqueueVehicleEvent(state, playerId, event),
-      onResetRequested: () => vehicle.reset(),
-    });
-    state.players.set(playerId, { vehicle, spawnIndex, steering: 0 });
+    state.players.set(playerId, createPlayerRecord(state, state.config, playerId, spawnIndex));
     if (state.chase && state.players.size === 1) resetChaseRound(state);
     return [{ type: "joined", playerId }];
   },
@@ -201,7 +188,7 @@ export const authoritativeDrivingSimulation: GameSimulation<
   input(state, playerId, input) {
     const record = state.players.get(playerId);
     if (!record) return;
-    if (input.readyEpoch === state.configurationEpoch) state.readyPlayers.add(playerId);
+    if (input.readyEpoch === state.play.context.epoch) state.readyPlayers.add(playerId);
     const steering = input.steering === -1 || input.steering === 1 ? input.steering : 0;
     // Network intent uses -1 for left; vehicle presentation uses +1 for left.
     record.steering = -steering;
@@ -213,7 +200,7 @@ export const authoritativeDrivingSimulation: GameSimulation<
   },
 
   tick(state, dt) {
-    if (state.paused) return;
+    if (state.play.value !== "driving") return;
     if (state.chase?.state === "captured") {
       state.chase.stateTime += dt;
       if (state.chase.stateTime >= CHASE_TUNING.capturePresentationDuration) resetChaseRound(state);
@@ -233,8 +220,8 @@ export const authoritativeDrivingSimulation: GameSimulation<
           ...playerSnapshot(playerId, record.vehicle.snapshot()),
           steering: record.steering,
         })),
-      configurationEpoch: state.configurationEpoch,
-      paused: state.paused,
+      configurationEpoch: state.play.context.epoch,
+      paused: state.play.value !== "driving",
       mapId: state.config.mapId,
       modeId: state.config.modeId,
       profileId: state.config.profileId,
@@ -267,48 +254,54 @@ export function setAuthoritativeDrivingPaused(
   state: AuthoritativeDrivingState,
   paused: boolean,
 ) {
-  if (!paused && state.awaitingReadiness && !areAuthoritativeDrivingPlayersReady(state)) {
+  const next = hostPlayMachine.transition(state.play, paused
+    ? { type: "pause" }
+    : { type: "resume", allReady: areAuthoritativeDrivingPlayersReady(state) })[0];
+  if (!paused && next.value === "loading") {
     throw new Error("All connected players must load the configuration before resume.");
   }
-  state.paused = paused;
-  if (!paused) state.awaitingReadiness = false;
+  state.play = next;
 }
 
 export function reconfigureAuthoritativeDriving(
   state: AuthoritativeDrivingState,
   config: AuthoritativeDrivingConfig,
+  now = 0,
 ) {
+  const [next] = hostPlayMachine.transition(state.play, { type: "configure", now });
+  if (next === state.play) {
+    throw new Error("Finish the current transition before changing the game configuration.");
+  }
   if (!config.mapId || !config.modeId || !config.profileId) {
     throw new Error("A reconfiguration requires map, mode, and profile IDs.");
   }
   const validated = authoritativeDrivingSimulation.create(config);
-  if (config.spawns.length < state.players.size) {
+  if ([...state.players.values()].some(({ spawnIndex }) => spawnIndex >= config.spawns.length)) {
     throw new Error("The new configuration does not have enough spawn points.");
   }
-  state.config = config;
-  state.carRadius = validated.carRadius;
-  state.configurationEpoch += 1;
-  state.paused = true;
-  state.awaitingReadiness = true;
-  state.readyPlayers.clear();
+  const players = new Map<string, PlayerRecord>();
   const usedSpawns = new Set<number>();
-  for (const record of state.players.values()) {
-    usedSpawns.add(record.spawnIndex);
-    const spawn = config.spawns[record.spawnIndex];
-    record.vehicle.setWorld({ ...config.world, spawn });
-    record.vehicle.setDrivingProfile(config.profile);
-    record.vehicle.setControlMode(config.controlMode);
-    record.vehicle.reset();
-    record.steering = 0;
+  for (const [playerId, { spawnIndex }] of state.players) {
+    usedSpawns.add(spawnIndex);
+    players.set(playerId, createPlayerRecord(state, config, playerId, spawnIndex));
   }
-  state.availableSpawns = config.spawns
-    .map((_, index) => index)
-    .filter((index) => !usedSpawns.has(index));
-  state.chase = config.modeId === "chase" ? createChaseState() : null;
-  if (state.chase && state.players.size > 0) resetChaseRound(state);
+  const replacement = {
+    ...validated,
+    players,
+    availableSpawns: validated.availableSpawns.filter((index) => !usedSpawns.has(index)),
+    play: next,
+  };
+  if (replacement.chase && players.size > 0) resetChaseRound(replacement);
+  state.config = replacement.config;
+  state.carRadius = replacement.carRadius;
+  state.play = replacement.play;
+  state.players = replacement.players;
+  state.availableSpawns = replacement.availableSpawns;
+  state.chase = replacement.chase;
+  state.readyPlayers.clear();
   return {
     type: "configuration" as const,
-    configurationEpoch: state.configurationEpoch,
+    configurationEpoch: state.play.context.epoch,
     mapId: config.mapId,
     modeId: config.modeId,
     profileId: config.profileId,
@@ -318,6 +311,22 @@ export function reconfigureAuthoritativeDriving(
 
 export function areAuthoritativeDrivingPlayersReady(state: AuthoritativeDrivingState) {
   return [...state.players.keys()].every((playerId) => state.readyPlayers.has(playerId));
+}
+
+function createPlayerRecord(
+  state: AuthoritativeDrivingState,
+  config: AuthoritativeDrivingConfig,
+  playerId: string,
+  spawnIndex: number,
+): PlayerRecord {
+  const vehicle = createDrivingVehicleSimulation({
+    world: { ...config.world, spawn: config.spawns[spawnIndex] },
+    profile: config.profile,
+    controlMode: config.controlMode,
+    onEvent: (event) => enqueueVehicleEvent(state, playerId, event),
+    onResetRequested: () => vehicle.reset(),
+  });
+  return { vehicle, spawnIndex, steering: 0 };
 }
 
 function createChaseState(): ChaseRuntimeState {

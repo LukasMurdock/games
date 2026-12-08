@@ -23,6 +23,7 @@ import type {
 } from "./simulation";
 import { createAuthoritativeVehicleFleet } from "./vehicle-fleet";
 import { createAuthoritativePursuerFleet } from "./pursuer-fleet";
+import { describeReadinessWait, getPausePanel, presentationMachine } from "./session-machines";
 
 const directCodec = new DirectInviteCodec();
 type PlaySession = {
@@ -109,7 +110,6 @@ export async function startHostedDrivingGame(root: HTMLElement) {
     const modeId = modeSelect.value === "chase" ? "chase" : "cruise";
     let nextSimulationWorld: ReturnType<typeof createSimulationWorld> | null = null;
     try {
-      session.setPaused(true);
       nextSimulationWorld = createSimulationWorld(mapId);
       session.reconfigure(
         createMultiplayerDrivingConfig(
@@ -342,20 +342,19 @@ function startPlayLoop(
   sideCamera.position.copy(waitingPosition).add(new THREE.Vector3(30, 15, 0));
   sideCamera.lookAt(waitingTarget);
   const controls = { left: false, right: false, handbrake: false };
-  let destroyed = false;
+  let presentation = presentationMachine.initialState;
+  const present = (event: Parameters<typeof presentationMachine.transition>[1]) => {
+    [presentation] = presentationMachine.transition(presentation, event);
+  };
   let frameId = 0;
   let lastTime = performance.now();
   let lastInput = "";
-  let loadedEpoch: number | undefined;
-  let trackedEpoch: number | undefined;
   let cameraInitialized = false;
   let audio: CarAudio | null = null;
   let gameAudio: DrivingAudioMixer | null = null;
   let audioProfileId: "loose" | "aggressive" = "loose";
   let audioPaused: boolean | undefined;
   let lastRenderedSnapshot: AuthoritativeDrivingSnapshot | null = null;
-  let hostPauseSnapshot: AuthoritativeDrivingSnapshot | null = null;
-  let localMenuOpen = false;
   const createVehicleAudio = () => createCarAudio(
     DRIVING_PROFILES[audioProfileId],
     gameAudio ? {
@@ -427,7 +426,7 @@ function startPlayLoop(
       throttle: 0,
       brake: false,
       handbrake: controls.handbrake,
-      ...(loadedEpoch === undefined ? {} : { readyEpoch: loadedEpoch }),
+      ...(presentation.context.epoch === undefined ? {} : { readyEpoch: presentation.context.epoch }),
     };
     const signature = JSON.stringify(input);
     if (!force && signature === lastInput) return;
@@ -435,8 +434,8 @@ function startPlayLoop(
     session.sendInput(input);
   };
   const loadAuthoritativeMap = (mapId: string) => {
-    if (!(mapId in GAME_MAPS)) return false;
     try {
+      if (!Object.hasOwn(GAME_MAPS, mapId)) throw new Error(`Unknown map: ${mapId}`);
       holder.setMap(mapId as keyof typeof GAME_MAPS);
       return true;
     } catch (error) {
@@ -445,7 +444,37 @@ function startPlayLoop(
       return false;
     }
   };
+  const applyAuthoritativeConfiguration = (configuration: {
+    configurationEpoch?: number;
+    mapId?: string;
+    modeId?: string;
+    profileId?: string;
+  }) => {
+    const { configurationEpoch, mapId, modeId, profileId } = configuration;
+    if (configurationEpoch === undefined || configurationEpoch <= (presentation.context.epoch ?? -1)) return true;
+    if (mapId && !loadAuthoritativeMap(mapId)) return false;
+    const nextAudioProfileId = profileId === undefined ? audioProfileId
+      : profileId === "aggressive" ? "aggressive" : "loose";
+    if (nextAudioProfileId !== audioProfileId) {
+      audioProfileId = nextAudioProfileId;
+      if (audio) {
+        audio.destroy();
+        audio = createVehicleAudio();
+        audio?.setPaused(true);
+      }
+    }
+    fleet.update({ players: [] }, 0);
+    pursuerFleet.update({ players: [] }, 0);
+    lastRenderedSnapshot = null;
+    present({ type: "loaded", epoch: configurationEpoch });
+    cameraInitialized = false;
+    if (mapId) root.dataset.gameMap = mapId;
+    if (modeId) root.dataset.gameMode = modeId;
+    sendControls(true);
+    return true;
+  };
   session.onEvent?.((event) => {
+    if (presentation.value === "destroyed" || session.state === "closed") return;
     if (event.type === "collision" && event.playerId === session.playerId) {
       audio?.impact(event.terminal ? 1 : 0.55);
       gameAudio?.collision();
@@ -459,26 +488,7 @@ function startPlayLoop(
       overlay.status.textContent = `${session.getPlayerName?.(event.playerId) ?? event.playerId} was caught after ${formatChaseTime(event.survivalTime)}.`;
       return;
     }
-    if (event.type !== "configuration" || !loadAuthoritativeMap(event.mapId)) return;
-    const nextAudioProfileId = event.profileId === "aggressive" ? "aggressive" : "loose";
-    if (nextAudioProfileId !== audioProfileId) {
-      audioProfileId = nextAudioProfileId;
-      if (audio) {
-        audio.destroy();
-        audio = createVehicleAudio();
-        audio?.setPaused(true);
-      }
-    }
-    fleet.update({ players: [] }, 0);
-    pursuerFleet.update({ players: [] }, 0);
-    lastRenderedSnapshot = null;
-    hostPauseSnapshot = null;
-    loadedEpoch = event.configurationEpoch;
-    trackedEpoch = event.configurationEpoch;
-    cameraInitialized = false;
-    root.dataset.gameMap = event.mapId;
-    root.dataset.gameMode = event.modeId;
-    sendControls(true);
+    if (event.type === "configuration") applyAuthoritativeConfiguration(event);
   });
   const setControl = (name: keyof typeof controls, pressed: boolean) => {
     controls[name] = pressed;
@@ -498,7 +508,9 @@ function startPlayLoop(
   cameraButton?.addEventListener("click", switchCamera);
   const renderPauseControl = (paused: boolean) => {
     if (!pauseButton) return;
-    pauseButton.setAttribute("aria-pressed", String(paused));
+    const pressed = String(paused);
+    if (pauseButton.getAttribute("aria-pressed") === pressed) return;
+    pauseButton.setAttribute("aria-pressed", pressed);
     const label = pauseButton.querySelector(".action-label");
     const mobileLabel = pauseButton.querySelector(".action-mobile");
     if (label) label.textContent = paused ? "Resume" : "Pause";
@@ -516,22 +528,21 @@ function startPlayLoop(
   const togglePause = () => {
     if (!session.setPaused) return;
     const paused = !session.paused;
-    if (paused && lastRenderedSnapshot) hostPauseSnapshot = lastRenderedSnapshot;
     try {
       session.setPaused(paused);
     } catch (error) {
-      if (paused) hostPauseSnapshot = null;
       overlay.status.textContent = error instanceof Error ? error.message : String(error);
       return;
     }
+    if (paused && lastRenderedSnapshot) present({ type: "freeze", snapshot: lastRenderedSnapshot });
     renderPauseControl(paused);
     overlay.status.textContent = paused
       ? "Game paused by host."
       : "Game resumed. Create invites while keeping this tab open.";
   };
   const toggleLocalMenu = () => {
-    localMenuOpen = !localMenuOpen;
-    if (localMenuOpen) {
+    present({ type: "toggleMenu" });
+    if (presentation.value === "menu") {
       controls.left = false;
       controls.right = false;
       controls.handbrake = false;
@@ -539,7 +550,7 @@ function startPlayLoop(
     }
   };
   const pauseAction = canPause ? togglePause : toggleLocalMenu;
-  const resumeAction = canPause ? togglePause : () => { localMenuOpen = false; };
+  const resumeAction = canPause ? togglePause : () => present({ type: "dismissMenu" });
   pauseButton?.addEventListener("click", pauseAction);
   resumeButton?.addEventListener("click", resumeAction);
   const isTypingTarget = (target: EventTarget | null) => target instanceof HTMLElement
@@ -591,7 +602,7 @@ function startPlayLoop(
   });
 
   function frame(now: number) {
-    if (destroyed) return;
+    if (presentation.value === "destroyed") return;
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
     const width = Math.max(root.clientWidth, 1);
@@ -606,13 +617,22 @@ function startPlayLoop(
     sideCamera.left = -12 * aspect;
     sideCamera.right = 12 * aspect;
     sideCamera.updateProjectionMatrix();
-    const sampledSnapshot = session.update(now);
-    if (session.paused === true && hostPauseSnapshot === null && lastRenderedSnapshot) {
-      hostPauseSnapshot = lastRenderedSnapshot;
+    let sampledSnapshot = session.update(now);
+    const sampledEpoch = sampledSnapshot?.configurationEpoch;
+    const loadedEpoch = presentation.context.epoch;
+    if (sampledEpoch !== undefined && sampledEpoch < (loadedEpoch ?? -1)) {
+      sampledSnapshot = null;
     }
-    if (session.paused !== true && sampledSnapshot?.paused !== true) hostPauseSnapshot = null;
+    const holdPause = session.paused === true || sampledSnapshot?.paused === true;
+    if (session.state === "closed" || !holdPause) {
+      present({ type: "thaw" });
+    } else if (session.paused === true && lastRenderedSnapshot
+      && (sampledEpoch === undefined || sampledEpoch === lastRenderedSnapshot.configurationEpoch)) {
+      present({ type: "freeze", snapshot: lastRenderedSnapshot });
+    }
+    const hostPauseSnapshot = presentation.context.frozen;
     const holdHostPresentation = hostPauseSnapshot !== null
-      && (session.paused === true || sampledSnapshot?.paused === true);
+      && (sampledEpoch === undefined || sampledEpoch === hostPauseSnapshot.configurationEpoch);
     let snapshot = sampledSnapshot;
     if (hostPauseSnapshot && holdHostPresentation) {
       if (sampledSnapshot) {
@@ -635,17 +655,10 @@ function startPlayLoop(
       overlay.playerCount.textContent = "Session closed";
       overlay.playerList.textContent = "";
     } else if (snapshot) {
-      if (snapshot.configurationEpoch !== undefined && snapshot.configurationEpoch !== trackedEpoch) {
-        if (snapshot.mapId && loadAuthoritativeMap(snapshot.mapId)) {
-          root.dataset.gameMap = snapshot.mapId;
-        }
-        if (snapshot.modeId) root.dataset.gameMode = snapshot.modeId;
-        fleet.update({ players: [] }, 0);
-        pursuerFleet.update({ players: [] }, 0);
-        trackedEpoch = snapshot.configurationEpoch;
-        cameraInitialized = false;
+      if (!applyAuthoritativeConfiguration(snapshot)) {
+        frameId = requestAnimationFrame(frame);
+        return;
       }
-      if (snapshot.configurationEpoch !== undefined) loadedEpoch = snapshot.configurationEpoch;
       fleet.update(snapshot, dt);
       pursuerFleet.update(snapshot, dt);
       chaseHud.hidden = snapshot.modeId !== "chase" || !snapshot.chase;
@@ -685,7 +698,7 @@ function startPlayLoop(
         const chaseTime = snapshot.chase?.survivalTime ?? 0;
         gameAudio?.updateMusic({
           running: session.state === "connected",
-          paused: snapshot.paused === true || localMenuOpen,
+          paused: snapshot.paused === true || presentation.value === "menu",
           speed: THREE.MathUtils.clamp(local.speed / DRIVING_PROFILES[audioProfileId].maximumSpeed, 0, 1),
           drift: THREE.MathUtils.clamp(Math.abs(local.visualSlip) / THREE.MathUtils.degToRad(35), 0, 1),
           chaseTier: snapshot.modeId === "chase" ? chaseTime >= 45 ? 3 : chaseTime >= 20 ? 2 : 1 : 0,
@@ -735,27 +748,27 @@ function startPlayLoop(
         : "Measuring network…";
       if (pauseButton && session.paused) {
         pauseButton.disabled = session.canResume === false;
-        if (session.canResume === false) {
-          const readiness = session.readiness;
-          const waitingCount = readiness?.unreadyPlayers.length ?? 0;
-          const elapsedSeconds = Math.floor((readiness?.elapsedMs ?? 0) / 1_000);
-          overlay.status.textContent = elapsedSeconds >= 15
-            ? `Still waiting for ${waitingCount} player${waitingCount === 1 ? "" : "s"} after ${elapsedSeconds}s. They may need to leave and reopen the invite.`
-            : `Waiting for ${waitingCount} player${waitingCount === 1 ? "" : "s"} to load the selected map…`;
+        if (session.canResume === false && session.readiness) {
+          overlay.status.textContent = describeReadinessWait(session.readiness);
         }
       } else if (pauseButton) pauseButton.disabled = false;
     }
     const hasLocalPlayer = snapshot?.players.some((player) => player.playerId === session.playerId) === true;
-    const waitingForConnection = session.state !== "connected" || !hasLocalPlayer;
-    const globallyPaused = session.paused === true || snapshot?.paused === true;
-    const showPausePanel = waitingForConnection || globallyPaused || localMenuOpen;
+    if (canPause) renderPauseControl(session.paused === true);
+    const panel = getPausePanel(
+      session.state,
+      hasLocalPlayer,
+      session.paused === true || snapshot?.paused === true,
+      presentation.value,
+    );
+    const showPausePanel = panel !== "hidden";
     pauseOverlay?.classList.toggle("is-visible", showPausePanel);
     pauseOverlay?.setAttribute("aria-hidden", String(!showPausePanel));
-    if (pauseHeading) pauseHeading.textContent = waitingForConnection
+    if (pauseHeading) pauseHeading.textContent = panel === "closed" ? "Session closed." : panel === "connecting"
       ? (canPause ? "Connecting…" : "Waiting for host…")
-      : globallyPaused ? "Session paused." : "Session menu.";
-    if (resumeButton) resumeButton.hidden = waitingForConnection
-      || (canPause ? session.canResume === false : globallyPaused);
+      : panel === "paused" ? "Session paused." : "Session menu.";
+    if (resumeButton) resumeButton.hidden = panel === "closed" || panel === "connecting"
+      || (canPause ? session.canResume === false : panel === "paused");
     const activeCamera = cameraMode === "Chase"
       ? chaseCamera
       : cameraMode === "Isometric" ? isometricCamera : sideCamera;
@@ -766,8 +779,8 @@ function startPlayLoop(
   frameId = requestAnimationFrame(frame);
 
   const destroy = () => {
-    if (destroyed) return;
-    destroyed = true;
+    if (presentation.value === "destroyed") return;
+    present({ type: "destroy" });
     cancelAnimationFrame(frameId);
     clearInterval(inputHeartbeat);
     pauseButton?.removeEventListener("click", pauseAction);

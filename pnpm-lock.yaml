@@ -14,6 +14,9 @@ importers:
       three:
         specifier: ^0.185.1
         version: 0.185.1
+      xstate:
+        specifier: 6.0.0-beta.11
+        version: 6.0.0-beta.11
     devDependencies:
       '@cloudflare/vite-plugin':
         specifier: ^1.51.1
@@ -1076,6 +1079,10 @@ packages:
       utf-8-validate:
         optional: true
 
+  xstate@6.0.0-beta.11:
+    resolution: {integrity: sha512-85Mq846vE7lLB62PNwt8IMtz7GNueDbMoslBrzk4eTA/J8iFeCBeIDbEE4MIfiwIhGtv/sMlaLGsQ2uHIdV/1g==}
+    hasBin: true
+
   youch-core@0.3.3:
     resolution: {integrity: sha512-ho7XuGjLaJ2hWHoK8yFnsUGy2Y5uDpqSTq1FkHLK4/oqKtyUU1AFbOOxY4IpC9f0fTLjwYbslUz0Po5BpD1wrA==}
 
@@ -1843,6 +1850,8 @@ snapshots:
       - utf-8-validate
 
   ws@8.21.0: {}
+
+  xstate@6.0.0-beta.11: {}
 
   youch-core@0.3.3:
     dependencies:

@@ -131,6 +131,38 @@ describe("production authoritative driving simulation", () => {
     expect(authoritativeDrivingSimulation.snapshot(state).paused).toBe(false);
   });
 
+  it("preserves the current map, mode and pause state when configuration is rejected", () => {
+    const state = authoritativeDrivingSimulation.create(config({
+      mapId: "crosswind", modeId: "cruise", profileId: "loose",
+    }));
+    authoritativeDrivingSimulation.addPlayer(state, "driver");
+    const before = authoritativeDrivingSimulation.snapshot(state);
+    expect(() => reconfigureAuthoritativeDriving(state, config({
+      mapId: "city-circuit", modeId: "chase", profileId: "aggressive", spawns: [],
+    }))).toThrow("spawn points");
+    expect(authoritativeDrivingSimulation.snapshot(state)).toEqual(before);
+
+    const next = config({ mapId: "city-circuit", modeId: "chase", profileId: "aggressive" });
+    expect(() => reconfigureAuthoritativeDriving(state, {
+      ...next,
+      world: {
+        ...openWorld,
+        queryCollision: () => { throw new Error("Could not query the new world."); },
+      },
+    })).toThrow("Could not query the new world.");
+    expect(authoritativeDrivingSimulation.snapshot(state)).toEqual(before);
+
+    reconfigureAuthoritativeDriving(state, next);
+    const loading = authoritativeDrivingSimulation.snapshot(state);
+    expect(loading).toMatchObject({ configurationEpoch: 1, paused: true, modeId: "chase" });
+    expect(() => reconfigureAuthoritativeDriving(state, config())).toThrow("current transition");
+    expect(authoritativeDrivingSimulation.snapshot(state)).toEqual(loading);
+    authoritativeDrivingSimulation.input(state, "driver", {
+      steering: 0, throttle: 0, brake: false, handbrake: false, readyEpoch: 0,
+    });
+    expect(() => setAuthoritativeDrivingPaused(state, false)).toThrow("connected players");
+  });
+
   it("owns shared Chase police, capture, and round resets authoritatively", () => {
     const state = authoritativeDrivingSimulation.create(config({
       modeId: "chase",

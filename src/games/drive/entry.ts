@@ -85,8 +85,11 @@ async function startSelectedDrivingMode(gameRoot: HTMLElement) {
 function showMultiplayerError(gameRoot: HTMLElement, message: string) {
   const overlay = gameRoot.querySelector<HTMLElement>("#multiplayer-overlay");
   if (!overlay) return;
+  // No solo game runs behind a broken invite, so the solo menu and driving actions would be dead ends.
+  gameRoot.querySelector("#intro")?.classList.add("is-hidden");
+  gameRoot.dataset.multiplayerError = "true";
   overlay.hidden = false;
-  overlay.innerHTML = `<div class="multiplayer-card"><p class="eyebrow">Drive together</p><h1>Invalid invite</h1><p></p></div>`;
-  const paragraph = overlay.querySelector("p:last-child");
-  if (paragraph) paragraph.textContent = message;
+  overlay.innerHTML = `<div class="multiplayer-card multiplayer-card--notice"><p class="eyebrow">Drive together</p><h1>This invite didn’t open</h1><p class="multiplayer-status">The link may be incomplete or expired. Ask your host to send a fresh invite.</p><p class="multiplayer-error-detail"></p><a class="multiplayer-solo-link" href="/drive/">Drive solo instead <span aria-hidden="true">→</span></a></div>`;
+  const detail = overlay.querySelector(".multiplayer-error-detail");
+  if (detail) detail.textContent = message;
 }

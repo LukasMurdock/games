@@ -28,6 +28,9 @@ export class NetworkDrivingSession {
   private readonly eventHandlers = new Set<(event: AuthoritativeDrivingEvent) => void>();
   private readonly stateHandlers = new Set<(state: ClientRuntimeState) => void>();
   private readonly errorHandlers = new Set<(error: ClientRuntimeError) => void>();
+  private snapshotEpoch: number | undefined;
+  private latestSnapshotTick = -1;
+  private pauseBoundaryTick = -1;
   private lastPaused: boolean | undefined;
   private lastSnapshotArrival: number | undefined;
   private snapshotJitterMs = 0;
@@ -45,17 +48,23 @@ export class NetworkDrivingSession {
       rulesetId: CONFIGURABLE_DRIVING_RULESET_ID,
     });
     this.runtime.onSnapshot((message) => {
+      const { configurationEpoch: epoch, paused } = message.snapshot;
+      if (epoch !== undefined && epoch < (this.snapshotEpoch ?? -1)) return;
+      if (epoch !== undefined && epoch !== this.snapshotEpoch) this.beginEpoch(epoch);
+      if (message.tick < this.pauseBoundaryTick) return;
+      if (paused !== undefined && this.lastPaused !== undefined && paused !== this.lastPaused) {
+        if (message.tick < this.latestSnapshotTick) return;
+        this.snapshots.clear();
+        this.pauseBoundaryTick = message.tick;
+      }
+      if (paused !== undefined) this.lastPaused = paused;
+      this.latestSnapshotTick = Math.max(this.latestSnapshotTick, message.tick);
       const arrivedAt = performance.now();
       if (this.lastSnapshotArrival !== undefined) {
         const deviation = Math.abs(arrivedAt - this.lastSnapshotArrival - 50);
         this.snapshotJitterMs += (deviation - this.snapshotJitterMs) * 0.15;
       }
       this.lastSnapshotArrival = arrivedAt;
-      const paused = message.snapshot.paused;
-      if (this.lastPaused !== undefined && paused !== undefined && paused !== this.lastPaused) {
-        this.snapshots.clear();
-      }
-      if (paused !== undefined) this.lastPaused = paused;
       this.snapshots.push(message.tick, message.snapshot);
     });
     this.runtime.onPong((requestId) => {
@@ -68,19 +77,31 @@ export class NetworkDrivingSession {
         : this.roundTripMs + (measured - this.roundTripMs) * 0.2;
     });
     this.runtime.onEvent((message) => {
-      if (message.event.type === "configuration") this.snapshots.clear();
+      if (message.event.type === "configuration") {
+        const { configurationEpoch } = message.event;
+        if (configurationEpoch < (this.snapshotEpoch ?? -1)) return;
+        if (configurationEpoch !== this.snapshotEpoch) this.beginEpoch(configurationEpoch);
+      }
       for (const handler of this.eventHandlers) handler(message.event);
     });
     this.runtime.onState((state) => {
       if (state === "closed") {
         this.snapshots.clear();
-        this.lastPaused = undefined;
+        this.pendingPings.clear();
       }
       for (const handler of this.stateHandlers) handler(state);
     });
     this.runtime.onError((error) => {
       for (const handler of this.errorHandlers) handler(error);
     });
+  }
+
+  private beginEpoch(epoch: number) {
+    this.snapshotEpoch = epoch;
+    this.latestSnapshotTick = -1;
+    this.pauseBoundaryTick = -1;
+    this.lastPaused = undefined;
+    this.snapshots.clear();
   }
 
   get state() {
@@ -100,7 +121,8 @@ export class NetworkDrivingSession {
   }
 
   sample(now = performance.now()) {
-    if (this.runtime.state === "connected" && now - this.lastPingAt >= 1_000) {
+    if (this.runtime.state !== "connected") return null;
+    if (now - this.lastPingAt >= 1_000) {
       const requestId = this.nextPingId++;
       this.lastPingAt = now;
       this.pendingPings.set(requestId, performance.now());

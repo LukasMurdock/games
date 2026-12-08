@@ -63,6 +63,47 @@ describe("NetworkDrivingSession", () => {
     expect(session.state).toBe("closed");
     expect(session.sample(0)).toBeNull();
   });
+
+  it("rejects old-epoch snapshots and late snapshots from before the pause boundary", async () => {
+    const host = createHost();
+    const [hostPeer, clientPeer] = createMemoryPeerPair("client", "host");
+    const codec = new GameNetCodec(configurableDrivingPayloadCodec);
+    host.attach(hostPeer);
+    const session = new NetworkDrivingSession({ peer: clientPeer });
+    session.start();
+    await flushMicrotasks();
+    const send = (tick: number, configurationEpoch: number, paused: boolean) => {
+      hostPeer.sendRealtime(codec.encode({
+        type: "snapshot",
+        tick,
+        snapshot: {
+          configurationEpoch, paused, players: [], modeId: "cruise", profileId: "loose",
+          mapId: configurationEpoch === 0 ? "city-circuit" : "crosswind",
+        },
+      }));
+    };
+    send(10, 0, false);
+    host.publishHostEvent({
+      type: "configuration",
+      configurationEpoch: 1,
+      mapId: "crosswind",
+      modeId: "cruise",
+      profileId: "loose",
+      controlMode: "manual",
+    });
+    send(11, 0, false);
+    await flushMicrotasks();
+    expect(session.sample()).toBeNull();
+
+    send(12, 1, true);
+    send(13, 1, false);
+    send(12, 1, true);
+    await flushMicrotasks();
+    expect(session.sample()).toMatchObject({ configurationEpoch: 1, paused: false });
+    expect(session.diagnostics.bufferedSnapshots).toBe(1);
+    host.close();
+  });
+
 });
 
 async function flushMicrotasks(count = 8) {
