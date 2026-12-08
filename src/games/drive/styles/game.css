@@ -20,6 +20,9 @@
 
   button { -webkit-tap-highlight-color: transparent; }
 
+  /* Author display rules below must never resurrect elements the runtime hides. */
+  #driving-game [hidden] { display: none !important; }
+
   #driving-game {
     position: relative;
     width: 100%;
@@ -89,8 +92,8 @@
   .wordmark {
     justify-self: start;
     display: grid;
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
     place-items: center;
     border-radius: 50%;
     color: #fff;
@@ -278,7 +281,7 @@
   }
 
   .actions button {
-    min-height: 42px;
+    min-height: 44px;
     padding: 0 14px;
     border-radius: 22px;
     color: #fff;
@@ -350,7 +353,16 @@
   }
 
   #driving-game :is(.topbar, .touch-controls, .mode-hud) {
-    transition: opacity 400ms ease;
+    transition: opacity 400ms ease, visibility 400ms ease;
+  }
+
+  /* Menus own the screen: driving actions and touch controls only appear once a drive is live. */
+  #driving-game:has(> .intro:not(.is-hidden)) :is(.actions, .touch-controls),
+  #driving-game:has(> .pause-overlay.is-visible) :is(.topbar, .touch-controls),
+  #driving-game[data-multiplayer-error="true"] .actions {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
 
   /* Attract shot: keep the orbiting car visible instead of blurring the whole scene. */
@@ -594,8 +606,11 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     border-radius: 9px;
     background: rgba(12, 18, 14, 0.66);
+    overflow: hidden;
     color: rgba(255, 255, 255, 0.62);
     font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     pointer-events: none;
   }
 
@@ -621,6 +636,41 @@
 
   .multiplayer-card h1 { margin: 4px 0 8px; font-size: 24px; }
   .multiplayer-status { color: rgba(255, 255, 255, 0.72); line-height: 1.45; }
+  .multiplayer-error-detail {
+    margin: 0 0 18px;
+    color: rgba(255, 255, 255, 0.42);
+    font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+  }
+  .multiplayer-error-detail:empty { display: none; }
+  .multiplayer-solo-link {
+    display: flex;
+    min-height: 52px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 22px 0 24px;
+    border-radius: 26px;
+    background: #e7f5d9;
+    color: #172117;
+    font-weight: 800;
+    text-decoration: none;
+  }
+  .multiplayer-solo-link:hover { background: #fff; }
+  /* A standalone notice is a short centered dialog; let its shadow breathe instead of clipping it. */
+  #driving-game .multiplayer-overlay:has(> .multiplayer-card--notice) {
+    inset: 0;
+    display: grid;
+    width: auto;
+    max-height: none;
+    padding:
+      max(68px, calc(env(safe-area-inset-top) + 56px))
+      max(16px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+    overflow: auto;
+    place-items: center;
+  }
+  .multiplayer-card--notice { width: min(440px, 100%); }
   .multiplayer-player-count { color: #b9d99d; font-size: 12px; font-weight: 800; text-transform: uppercase; }
   .multiplayer-player-list { color: rgba(255, 255, 255, 0.58); font-size: 11px; }
   .multiplayer-leave { margin-top: 14px; }
@@ -697,8 +747,23 @@
     font-size: 10px;
     line-height: 1.4;
   }
-  .multiplayer-host-controls label { display: grid; gap: 6px; color: rgba(255, 255, 255, 0.72); font-size: 12px; }
-  .multiplayer-host-controls label span { opacity: 0.6; }
+  .multiplayer-host-controls label {
+    display: grid;
+    gap: 6px;
+    color: rgba(255, 255, 255, 0.58);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .multiplayer-host-controls label span {
+    margin-top: -4px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0;
+    opacity: 0.7;
+    text-transform: none;
+  }
   .multiplayer-host-controls input,
   .multiplayer-host-controls select {
     min-height: 40px;
@@ -710,15 +775,49 @@
   }
   .multiplayer-create-invite { width: 100%; margin-top: 2px; }
   .multiplayer-slots { display: grid; gap: 8px; margin-top: 4px; }
+  .multiplayer-slots:empty { display: none; }
+  /* Name and status share the first line; the slot's actions wrap onto their own row. */
   .multiplayer-slot {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 7px;
-    padding-top: 9px;
+    gap: 8px;
+    padding-top: 10px;
     border-top: 1px solid rgba(255, 255, 255, 0.1);
   }
-  .multiplayer-slot span { color: rgba(255, 255, 255, 0.58); font-size: 11px; }
+  .multiplayer-slot strong {
+    flex: 1 0 calc(100% - 128px);
+    min-width: 0;
+    overflow: hidden;
+    color: #fff;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .multiplayer-slot span {
+    flex: 0 0 auto;
+    max-width: 120px;
+    padding: 3px 9px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.66);
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.06em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .multiplayer-slot button { flex: 1 1 auto; }
+  /* Closing an invite is the least common slot action; keep it quiet. */
+  .multiplayer-slot button:last-child {
+    flex: 0 0 auto;
+    border-color: rgba(255, 255, 255, 0.16);
+    background: transparent;
+    color: rgba(255, 255, 255, 0.62);
+  }
+  .multiplayer-card button { font-size: 14px; font-weight: 700; }
 
   #driving-game[data-multiplayer="true"] .mode-hud,
   #driving-game[data-multiplayer="true"] .drive-leaderboard { display: none; }
@@ -771,6 +870,8 @@
 
   .pause-overlay.is-multiplayer {
     grid-template-columns: minmax(220px, 300px) minmax(620px, 760px);
+    /* Rows must fit their content; auto rows let the session card overlap the pause card. */
+    grid-auto-rows: max-content;
     gap: 22px;
     align-content: center;
   }
@@ -854,27 +955,38 @@
 
   .pause-audio-controls {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
     gap: 9px 12px;
     margin: -4px 0 20px;
   }
 
   .now-playing {
-    display: flex;
+    display: grid;
     grid-column: 1 / -1;
-    justify-content: space-between;
-    gap: 12px;
+    gap: 3px;
     margin: 0 0 3px;
     color: rgba(255, 255, 255, 0.48);
     font-size: 9px;
-    letter-spacing: 0.1em;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-align: left;
     text-transform: uppercase;
   }
-  .now-playing strong { color: rgba(255, 255, 255, 0.82); font-weight: 750; }
+  .now-playing strong {
+    overflow: hidden;
+    color: rgba(255, 255, 255, 0.86);
+    font-size: 13px;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+    text-transform: none;
+    white-space: nowrap;
+  }
 
   .pause-audio-controls label {
     display: grid;
-    grid-template-columns: 58px 1fr;
+    grid-template-columns: 58px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     color: rgba(255, 255, 255, 0.58);
@@ -888,6 +1000,8 @@
   .pause-audio-controls label:first-of-type,
   .pause-audio-controls label:last-child { grid-column: 1 / -1; }
   .pause-audio-controls select {
+    width: 100%;
+    min-width: 0;
     min-height: 30px;
     border: 1px solid rgba(231, 245, 217, 0.22);
     border-radius: 15px;
@@ -911,12 +1025,19 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 9px;
+    gap: 8px;
   }
 
-  #resume-driving,
-  #fullscreen-button {
+  /* Resume owns its own full-width row; secondary actions pair up beneath it. */
+  .pause-actions > * { flex: 1 1 140px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
+  .pause-actions > #resume-driving { flex-basis: 100%; font-size: 16px; }
+
+  #resume-driving {
+    display: inline-flex;
     min-height: 48px;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
     padding: 0 20px;
     border: 0;
     border-radius: 24px;
@@ -926,19 +1047,27 @@
     cursor: pointer;
   }
 
-  .pause-multiplayer-link {
+  #resume-driving:hover { background: #fff; }
+
+  /* Secondary pause actions share one quiet style so Resume stays the obvious choice. */
+  .pause-multiplayer-link,
+  #fullscreen-button {
     display: inline-flex;
     min-height: 48px;
     align-items: center;
+    justify-content: center;
     padding: 0 20px;
     border: 1px solid rgba(231, 245, 217, 0.34);
     border-radius: 24px;
+    background: transparent;
     color: #eef8e6;
     font-weight: 750;
     text-decoration: none;
+    cursor: pointer;
   }
 
-  .pause-multiplayer-link:hover { background: rgba(231, 245, 217, 0.08); }
+  .pause-multiplayer-link:hover,
+  #fullscreen-button:hover { background: rgba(231, 245, 217, 0.08); }
   .pause-overlay.is-multiplayer .pause-multiplayer-link { display: none; }
 
   .pause-actions .multiplayer-audio,
@@ -954,6 +1083,7 @@
   }
 
   .pause-actions .multiplayer-leave {
+    margin: 0;
     border-color: rgba(255, 255, 255, 0.16);
     color: rgba(255, 255, 255, 0.58);
   }
@@ -995,21 +1125,53 @@
     .pause-overlay.is-multiplayer {
       grid-template-columns: minmax(0, 1fr);
       align-content: start;
+      justify-items: center;
+      gap: 12px;
+      background: rgba(9, 14, 12, 0.58);
     }
 
-    .pause-overlay.is-multiplayer .pause-card,
-    .pause-overlay.is-multiplayer .multiplayer-overlay { width: min(680px, 100%); }
-
     .multiplayer-host-controls { grid-template-columns: minmax(0, 1fr); }
+
+    /*
+     * One readable column: the session title and its actions first, then the session card
+     * (invites, status), then sound. The pause card dissolves so its parts can be reordered.
+     */
+    .pause-overlay.is-multiplayer .pause-card { display: contents; }
+
+    .pause-overlay.is-multiplayer :is(.pause-card h2, .pause-actions, .pause-audio-controls),
+    .pause-overlay.is-multiplayer .multiplayer-overlay { width: min(560px, 100%); }
+
+    .pause-overlay.is-multiplayer .pause-card h2 {
+      order: 1;
+      margin: 6px 0 0;
+      font-size: clamp(30px, 8.5vw, 40px);
+      text-align: left;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+    }
+
+    .pause-overlay.is-multiplayer .pause-actions { order: 2; justify-content: flex-start; }
+
+    .pause-overlay.is-multiplayer .multiplayer-overlay {
+      order: 3;
+      max-height: none;
+      overflow: visible;
+    }
+
+    .pause-overlay.is-multiplayer .pause-audio-controls {
+      order: 4;
+      margin: 0;
+      padding: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 22px;
+      background: rgba(14, 20, 15, 0.92);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.32);
+    }
   }
 
   @media (max-width: 720px), (any-pointer: coarse) {
     .pause-overlay.is-multiplayer {
       padding-bottom: max(88px, calc(env(safe-area-inset-bottom) + 76px));
     }
-
-    .pause-overlay.is-multiplayer .pause-card,
-    .pause-overlay.is-multiplayer .multiplayer-overlay { width: min(500px, 100%); }
 
     .multiplayer-network-hud {
       right: max(12px, env(safe-area-inset-right));
@@ -1019,7 +1181,7 @@
 
     #driving-game[data-touch-capable="true"]
       .pause-overlay:not(.is-visible) ~ .multiplayer-network-hud {
-      bottom: max(106px, calc(env(safe-area-inset-bottom) + 98px));
+      bottom: max(110px, calc(env(safe-area-inset-bottom) + 102px));
     }
 
     .topbar {
@@ -1034,7 +1196,7 @@
     .actions button {
       position: relative;
       display: grid;
-      width: 42px;
+      width: 44px;
       padding: 0;
       place-items: center;
       overflow: hidden;
@@ -1072,6 +1234,51 @@
 
     .chase-status { width: 156px; }
 
+    /* Touch-sized settings controls. */
+    .pause-audio-controls select,
+    .multiplayer-host-controls input,
+    .multiplayer-host-controls select { min-height: 44px; }
+
+    /* 16px keeps iOS Safari from zooming the page when a field gains focus. */
+    .pause-audio-controls select,
+    .multiplayer-host-controls input,
+    .multiplayer-host-controls select { font-size: 16px; }
+
+    .pause-audio-controls select { padding: 0 12px; border-radius: 14px; }
+    .pause-audio-controls input[type="range"] { height: 32px; }
+
+    #music-mute {
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 22px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .multiplayer-body button,
+    .multiplayer-slot button,
+    .multiplayer-card > button,
+    .pause-actions .multiplayer-audio,
+    .pause-actions .multiplayer-leave { min-height: 44px; border-radius: 22px; font-size: 14px; }
+
+    .multiplayer-slot button { padding: 0 12px; font-size: 13px; }
+
+    .multiplayer-card { padding: 20px 18px; }
+    .multiplayer-card h1 { font-size: 22px; letter-spacing: -0.02em; }
+    .multiplayer-status { margin: 0 0 12px; font-size: 14px; }
+    .multiplayer-player-count { margin: 0 0 2px; }
+    .multiplayer-player-list { margin: 0 0 14px; }
+
+    /* Standalone multiplayer notices (invalid invite, response hand-off) span the phone. */
+    .multiplayer-overlay {
+      inset:
+        calc(max(12px, env(safe-area-inset-top)) + 56px)
+        max(12px, env(safe-area-inset-right))
+        auto
+        max(12px, env(safe-area-inset-left));
+      width: auto;
+    }
+
     .touch-controls {
       position: absolute;
       z-index: 6;
@@ -1090,15 +1297,15 @@
 
     .steering-controls {
       display: grid;
-      grid-template-columns: repeat(2, 58px);
-      gap: 9px;
+      grid-template-columns: repeat(2, 64px);
+      gap: 12px;
       pointer-events: auto;
     }
 
     .touch-controls button {
       display: grid;
-      width: 58px;
-      height: 58px;
+      width: 64px;
+      height: 64px;
       padding: 0;
       place-items: center;
       border: 1px solid rgba(255, 255, 255, 0.24);
@@ -1110,7 +1317,10 @@
       font-size: 22px;
       font-weight: 750;
       pointer-events: auto;
+      transition: transform 90ms ease, background 90ms ease, color 90ms ease;
     }
+
+    .steering-icon { width: 26px; height: 26px; }
 
     .touch-controls button.is-active {
       transform: scale(0.94);
@@ -1119,11 +1329,10 @@
     }
 
     .touch-controls .drift {
-      width: 52px;
-      height: 52px;
-      margin-bottom: 3px;
-      font-size: 9px;
-      letter-spacing: 0.06em;
+      width: 64px;
+      height: 64px;
+      font-size: 10px;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
     }
 
@@ -1133,95 +1342,428 @@
     }
   }
 
-  @media (orientation: landscape) and (max-height: 520px) {
-    .intro,
-    .pause-overlay {
-      place-items: start center;
+  /* Portrait phones: the menu is a bottom sheet, leaving the car framed in the open sky above. */
+  @media (orientation: portrait) and (max-aspect-ratio: 5/6) {
+    .intro {
+      place-items: end center;
       padding:
-        max(10px, env(safe-area-inset-top))
-        max(14px, env(safe-area-inset-right))
+        calc(max(12px, env(safe-area-inset-top)) + 56px)
+        max(10px, env(safe-area-inset-right))
         max(10px, env(safe-area-inset-bottom))
-        max(14px, env(safe-area-inset-left));
+        max(10px, env(safe-area-inset-left));
     }
 
-    .pause-overlay.is-multiplayer {
-      padding-bottom: max(72px, calc(env(safe-area-inset-bottom) + 64px));
+    #driving-game[data-intro-phase="attract"] .intro {
+      background: linear-gradient(180deg, rgba(2, 5, 6, 0) 30%, rgba(2, 5, 6, 0.5) 100%);
     }
 
     .intro-card {
-      width: min(680px, 100%);
-      padding: 16px 22px;
-      border-radius: 18px;
+      width: min(480px, 100%);
+      padding: 24px 18px 18px;
+      border-radius: 30px;
     }
 
-    .eyebrow { margin-bottom: 6px; }
+    .intro .eyebrow { margin-bottom: 8px; font-size: 10px; }
 
-    .intro h1 { font-size: 34px; }
+    .intro h1 { font-size: clamp(38px, 11vw, 48px); }
 
     .intro-card > p:not(.eyebrow) {
-      margin: 8px auto 10px;
-      font-size: 12px;
-      line-height: 1.35;
+      max-width: 330px;
+      margin: 10px auto 20px;
+      font-size: 14px;
+      line-height: 1.45;
     }
+
+    .intro-actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      justify-content: stretch;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    #start-driving {
+      width: 100%;
+      min-height: 56px;
+      justify-content: center;
+      gap: 14px;
+      padding: 0 24px;
+      border-radius: 28px;
+      font-size: 16px;
+    }
+
+    .multiplayer-link {
+      width: 100%;
+      min-height: 48px;
+      justify-content: center;
+      border-radius: 24px;
+    }
+  }
+
+  /* Short portrait phones drop the flavor copy so the car keeps a visible band. */
+  @media (orientation: portrait) and (max-aspect-ratio: 5/6) and (max-height: 760px) {
+    .intro-card > p:not(.eyebrow) { display: none; }
+    .intro h1 { margin-bottom: 16px; }
+  }
+
+  @media (max-width: 720px) and (orientation: portrait) {
+    .mode-select button {
+      min-height: 56px;
+      align-content: center;
+      padding: 10px 14px;
+      border-radius: 16px;
+    }
+
+    .mode-select strong { font-size: 15px; }
+    .mode-select span { font-size: 11.5px; }
+
+    .map-select { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 8px; }
+    .map-select [data-map-option] { min-height: 64px; }
+
+    .map-select [data-map-option] span {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+
+    /* Pause: a bottom sheet whose Resume action stays pinned within thumb reach. */
+    .pause-overlay:not(.is-multiplayer) {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding:
+        max(12px, env(safe-area-inset-top))
+        max(10px, env(safe-area-inset-right))
+        max(10px, env(safe-area-inset-bottom))
+        max(10px, env(safe-area-inset-left));
+      overflow: hidden;
+    }
+
+    .pause-overlay:not(.is-multiplayer) .pause-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+      column-gap: 12px;
+      width: min(480px, 100%);
+      min-height: 0;
+      max-height: 100%;
+      padding: 24px 18px 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-radius: 30px;
+      text-align: left;
+    }
+
+    .pause-overlay:not(.is-multiplayer) .pause-card .eyebrow { grid-column: 1; margin-bottom: 6px; }
+
+    .pause-overlay:not(.is-multiplayer) .pause-card h2 {
+      grid-column: 1;
+      margin: 0 0 20px;
+      font-size: clamp(26px, 7.6vw, 32px);
+    }
+
+    .pause-drive-time {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+      align-self: start;
+      margin: 0;
+      padding: 9px 13px 10px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.05);
+      text-align: right;
+    }
+
+    .pause-drive-time strong { font-size: 21px; }
+
+    .pause-overlay:not(.is-multiplayer) :is(.pause-mode-select, .pause-audio-controls, .pause-actions) {
+      grid-column: 1 / -1;
+    }
+
+    .pause-overlay:not(.is-multiplayer) .pause-audio-controls {
+      margin: 0 0 4px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .pause-overlay:not(.is-multiplayer) .pause-actions {
+      position: sticky;
+      z-index: 1;
+      bottom: 0;
+      margin: 0 -18px;
+      padding: 16px 18px 18px;
+      background: linear-gradient(180deg, rgba(20, 29, 29, 0), rgba(20, 29, 29, 0.97) 16px);
+    }
+
+    .pause-actions > #resume-driving { min-height: 56px; border-radius: 28px; }
+  }
+
+  /* Short landscape phones: menus dock right as a compact panel; the car stays framed on the left. */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .intro {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(12px, env(safe-area-inset-right))
+        max(10px, env(safe-area-inset-bottom))
+        max(12px, env(safe-area-inset-left));
+    }
+
+    #driving-game[data-intro-phase="attract"] .intro {
+      background: linear-gradient(270deg, rgba(2, 5, 6, 0.5) 0%, rgba(2, 5, 6, 0) 60%);
+    }
+
+    .intro-card {
+      width: min(400px, 56vw);
+      max-height: 100%;
+      padding: 16px 18px 18px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-radius: 22px;
+      text-align: left;
+    }
+
+    .intro .eyebrow { margin-bottom: 4px; font-size: 10px; }
+
+    .intro h1 { margin-bottom: 12px; font-size: 30px; }
+
+    .intro-card > p:not(.eyebrow) { display: none; }
 
     .selector-label,
     .pause-mode-select > span,
-    .pause-mode-select > .control-mode-setting > span { margin-bottom: 4px; }
+    .pause-mode-select > .control-mode-setting > span { margin-bottom: 5px; }
 
     .mode-select,
     .mode-select--pause,
     .mode-select--between {
       gap: 6px;
-      margin-bottom: 8px;
+      margin-bottom: 10px;
     }
 
-    .mode-select button { padding: 7px 10px; }
+    .mode-select button {
+      min-height: 48px;
+      align-content: center;
+      padding: 6px 12px;
+      border-radius: 12px;
+    }
 
-    #start-driving,
-    .multiplayer-link,
-    #resume-driving,
-    .pause-multiplayer-link,
-    #fullscreen-button { min-height: 42px; }
+    .map-select { grid-template-columns: 44px minmax(0, 1fr) 44px; gap: 6px; }
+    .map-select [data-map-option] { min-height: 52px; }
+
+    .map-select [data-map-option] span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .intro-actions {
+      flex-wrap: nowrap;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    #start-driving {
+      flex: 1 1 auto;
+      min-height: 48px;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 18px 0 20px;
+      border-radius: 24px;
+    }
+
+    .multiplayer-link {
+      min-height: 48px;
+      padding: 0 16px;
+      border-radius: 24px;
+      white-space: nowrap;
+    }
 
     .key-guide { margin-top: 10px; }
 
-    .pause-card {
-      width: min(560px, 100%);
-      padding: 15px 22px;
-      border-radius: 18px;
+    /* Pause: two columns, so Resume never falls below the fold. */
+    .pause-overlay:not(.is-multiplayer) {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(12px, env(safe-area-inset-right))
+        max(10px, env(safe-area-inset-bottom))
+        max(12px, env(safe-area-inset-left));
+      overflow: hidden;
     }
 
-    .pause-card .eyebrow { display: none; }
+    .pause-overlay:not(.is-multiplayer) .pause-card {
+      display: grid;
+      grid-template-columns: minmax(180px, 0.72fr) minmax(0, 1.28fr);
+      grid-template-rows: auto auto 1fr auto;
+      column-gap: 22px;
+      width: min(780px, 100%);
+      min-height: 0;
+      max-height: 100%;
+      padding: 18px 20px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-radius: 22px;
+      text-align: left;
+    }
 
-    .pause-card h2 {
-      margin-bottom: 8px;
-      font-size: 28px;
+    .pause-overlay:not(.is-multiplayer) .pause-card .eyebrow { grid-column: 1; grid-row: 1; margin-bottom: 6px; }
+
+    .pause-overlay:not(.is-multiplayer) .pause-card h2 {
+      grid-column: 1;
+      grid-row: 2;
+      margin: 0 0 12px;
+      font-size: 30px;
     }
 
     .pause-drive-time {
-      margin: 0 0 8px;
-      grid-template-columns: auto auto;
-      justify-content: center;
-      align-items: baseline;
+      grid-column: 1;
+      grid-row: 3;
+      align-self: start;
+      justify-items: start;
+      margin: 0 0 12px;
+    }
+
+    .pause-drive-time strong { font-size: 22px; }
+
+    .pause-overlay:not(.is-multiplayer) .pause-actions {
+      position: sticky;
+      bottom: 0;
+      grid-column: 1;
+      grid-row: 4;
+      align-self: end;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      justify-content: stretch;
       gap: 8px;
     }
 
-    .pause-drive-time strong { font-size: 20px; }
+    .pause-overlay:not(.is-multiplayer) .pause-mode-select { grid-column: 2; grid-row: 1 / span 3; }
+
+    .pause-overlay:not(.is-multiplayer) .pause-audio-controls {
+      grid-column: 2;
+      grid-row: 4;
+      align-self: end;
+      margin: 0;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    /* The track picker already names the song; reclaim the height for the controls. */
+    .now-playing { display: none; }
+
+    #resume-driving,
+    .pause-multiplayer-link,
+    #fullscreen-button { min-height: 46px; }
+
+    /* Multiplayer: session controls and the invite card side by side, each scrolling on its own. */
+    .pause-overlay.is-multiplayer {
+      grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.2fr);
+      grid-template-rows: minmax(0, 1fr);
+      align-content: stretch;
+      align-items: stretch;
+      justify-items: stretch;
+      gap: 12px;
+      padding:
+        max(10px, env(safe-area-inset-top))
+        max(12px, env(safe-area-inset-right))
+        max(50px, calc(env(safe-area-inset-bottom) + 42px))
+        max(12px, env(safe-area-inset-left));
+      overflow: hidden;
+    }
+
+    .pause-overlay.is-multiplayer .pause-card {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+      min-height: 0;
+      max-height: 100%;
+      padding: 18px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-radius: 22px;
+      text-align: left;
+    }
+
+    .pause-overlay.is-multiplayer :is(.pause-card h2, .pause-actions, .pause-audio-controls) { width: auto; }
+
+    .pause-overlay.is-multiplayer .pause-card h2 {
+      margin: 0;
+      font-size: 28px;
+      text-shadow: none;
+    }
+
+    .pause-overlay.is-multiplayer .pause-actions > * { flex: 1 1 auto; padding: 0 14px; font-size: 14px; }
+    .pause-overlay.is-multiplayer .pause-actions > #resume-driving { flex-basis: 100%; font-size: 15px; }
+
+    .multiplayer-card { padding: 18px; }
+    .multiplayer-card h1 { margin-top: 0; font-size: 20px; }
+    .multiplayer-status { font-size: 13px; }
+
+    .pause-overlay.is-multiplayer .pause-audio-controls {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 12px 0 0;
+      border: 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 0;
+      background: none;
+      box-shadow: none;
+    }
+
+    .pause-overlay.is-multiplayer .multiplayer-overlay {
+      width: 100%;
+      min-height: 0;
+      max-height: 100%;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-radius: 22px;
+    }
+
+    .multiplayer-overlay {
+      top: max(10px, env(safe-area-inset-top));
+      max-height: calc(100% - 20px);
+    }
+
+    /* Chase status already holds the right edge; the leaderboard sits beside it. */
+    #driving-game[data-game-mode="chase"] .drive-leaderboard {
+      top: calc(max(12px, env(safe-area-inset-top)) + 56px);
+      right: calc(max(12px, env(safe-area-inset-right)) + 164px);
+    }
 
     .touch-controls {
       padding-top: 8px;
-      padding-bottom: max(10px, env(safe-area-inset-bottom));
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
     }
+
+    .steering-controls { grid-template-columns: repeat(2, 68px); gap: 14px; }
+    .touch-controls button,
+    .touch-controls .drift { width: 68px; height: 68px; }
   }
 
-  @media (orientation: landscape) and (max-height: 400px) {
-    .intro-card > p:not(.eyebrow),
-    .intro-card > .eyebrow { display: none; }
+  /* Wider landscape phones have room to show configuration and invites side by side. */
+  @media (orientation: landscape) and (max-height: 520px) and (min-width: 780px) {
+    .pause-overlay.is-multiplayer .multiplayer-host-controls {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .pause-overlay.is-multiplayer .multiplayer-control-group { padding: 14px; }
+  }
+
+  /* Narrow landscape panels stack the two intro actions instead of squeezing them. */
+  @media (orientation: landscape) and (max-height: 520px) and (max-width: 760px) {
+    .intro-actions { flex-direction: column; align-items: stretch; }
+    .multiplayer-link { justify-content: center; }
   }
 
   @media (max-width: 440px) {
-    .intro-card { border-radius: 22px; }
-    .map-select { grid-template-columns: 36px minmax(0, 1fr) 36px; }
-    .steering-controls { grid-template-columns: repeat(2, 52px); }
-    .touch-controls button { width: 52px; height: 52px; }
+    .steering-controls { grid-template-columns: repeat(2, 60px); gap: 10px; }
+    .touch-controls button,
+    .touch-controls .drift { width: 60px; height: 60px; }
   }

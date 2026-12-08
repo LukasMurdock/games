@@ -904,8 +904,13 @@ export function startDrivingGame(root: HTMLElement, options: DrivingGameOptions 
       width,
       height,
       renderer.getPixelRatio(),
-      // Mirrors the stylesheet: wide landscape menus sit left; portrait cards fill the middle.
-      width >= 900 && height > 520 && width > height ? "wide" : height > width * 1.2 ? "portrait" : "centered",
+      // Mirrors the stylesheet: wide landscape menus sit left, short landscape menus dock right,
+      // and compact portrait menus dock to the bottom as a sheet.
+      width > height && height <= 520
+        ? "compact-landscape"
+        : width >= 900 && height > 520 && width > height
+          ? "wide"
+          : height > width * 1.2 ? "portrait" : "centered",
     );
     speedLines.resize(width, height);
     perspectiveCamera.aspect = width / height;

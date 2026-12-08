@@ -9,6 +9,8 @@ import type { WorldRuntime } from "../world/types";
 import { createLightDrawing, type LightDrawing } from "./light-drawing";
 
 export type IntroPhase = "signal" | "attract" | "launch" | "idle";
+/** Where the menu sits on screen, so the attract shot can frame the car in the open space. */
+export type IntroLayout = "wide" | "portrait" | "centered" | "compact-landscape";
 
 type Focus = { x: number; z: number; heading: number };
 
@@ -39,8 +41,10 @@ const ATTRACT_SPEED = 0.075;
 const ATTRACT_FOV = 46;
 /** Screen-fraction shift that frames the car right of a left-side menu on wide screens. */
 const WIDE_FRAMING_SHIFT_X = 0.16;
-/** Portrait menus fill most of the screen; frame the car in the band beneath the card. */
-const PORTRAIT_FRAMING_SHIFT_Y = 0.39;
+/** Short landscape phones dock the menu on the right; frame the car in the open left half. */
+const COMPACT_LANDSCAPE_FRAMING_SHIFT_X = -0.22;
+/** Portrait menus dock to the bottom as a sheet; frame the car in the open band above it. */
+const PORTRAIT_FRAMING_SHIFT_Y = -0.27;
 const BLOOM_STRENGTH = 1.55;
 const WIRE_COLOR = new THREE.Color(1.5, 0.42, 0.34);
 
@@ -64,7 +68,7 @@ export type IntroDirector = {
   /** Advances the sequence; returns false once control has returned to gameplay cameras. */
   update(dt: number, focus: Focus): boolean;
   render(): void;
-  setViewport(width: number, height: number, pixelRatio: number, layout: "wide" | "portrait" | "centered"): void;
+  setViewport(width: number, height: number, pixelRatio: number, layout: IntroLayout): void;
   readonly camera: THREE.PerspectiveCamera;
   destroy(): void;
 };
@@ -96,7 +100,7 @@ export function createIntroDirector(options: {
   let linesOpacity = 0;
   let bloomStrength = 0;
   let attractTime = 0;
-  let layout: "wide" | "portrait" | "centered" = "centered";
+  let layout: IntroLayout = "centered";
   const framing = { x: 0, y: 0 };
   let launchState: {
     resolveTarget: () => THREE.Camera;
@@ -148,7 +152,7 @@ export function createIntroDirector(options: {
   function attractPose(focus: Focus, seconds: number, target: { azimuth: number; radius: number; height: number }) {
     // Start behind-left of the car and drift slowly around it.
     target.azimuth = focus.heading + Math.PI + 0.75 + seconds * ATTRACT_SPEED;
-    // Portrait views are narrow; pull back so the whole car fits beneath the menu.
+    // Portrait views are narrow; pull back so the whole car fits above the menu sheet.
     const distanceScale = layout === "portrait" ? 2.1 : 1;
     target.radius = (ATTRACT_RADIUS + Math.sin(seconds * 0.21) * 0.6) * distanceScale;
     target.height = (ATTRACT_HEIGHT + Math.sin(seconds * 0.17 + 1) * 0.35) * distanceScale;
@@ -214,7 +218,10 @@ export function createIntroDirector(options: {
     setPhase("attract");
   }
 
-  function attractFramingX() { return layout === "wide" ? WIDE_FRAMING_SHIFT_X : 0; }
+  function attractFramingX() {
+    if (layout === "wide") return WIDE_FRAMING_SHIFT_X;
+    return layout === "compact-landscape" ? COMPACT_LANDSCAPE_FRAMING_SHIFT_X : 0;
+  }
   function attractFramingY() { return layout === "portrait" ? PORTRAIT_FRAMING_SHIFT_Y : 0; }
 
   /** Shifts the image by a fraction of the viewport so the car sits beside or below the menu. */
