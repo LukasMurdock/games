@@ -1,3 +1,4 @@
+import { safeIceServerUrl, summarizeIceCandidates } from "./ice-gathering";
 import type {
   PeerCloseHandler,
   PeerConnection,
@@ -8,7 +9,20 @@ import type {
 export type WebRTCPeerRole = "host" | "client";
 export type WebRTCChannelState = RTCDataChannelState | "missing";
 
+type IceGatheringCompletion = "complete" | "null-candidate";
+type IceGatheringOutcome = IceGatheringCompletion | "timeout-snapshot" | "timeout-empty" | "closed" | "description-error";
+
+export type IceGatheringDiagnostics = {
+  elapsedMs: number;
+  role: WebRTCPeerRole;
+  state: RTCIceGatheringState;
+  reason: IceGatheringOutcome;
+  candidates: ReturnType<typeof summarizeIceCandidates>;
+  serverErrors: ReadonlyArray<{ code: number; url: string }>;
+};
+
 export type WebRTCPeerStatus = {
+  gatheringDiagnostics?: IceGatheringDiagnostics;
   connection: RTCPeerConnectionState;
   iceConnection: RTCIceConnectionState;
   iceGathering: RTCIceGatheringState;
@@ -31,6 +45,9 @@ type StatusHandler = (status: WebRTCPeerStatus) => void;
 export class WebRTCPeerConnection implements PeerConnection {
   readonly peerId: string;
 
+  private readonly role: WebRTCPeerRole;
+  private gatheringDiagnostics?: IceGatheringDiagnostics;
+  private cancelGathering?: () => void;
   private readonly connection: RTCPeerConnection;
   private readonly gatheringTimeoutMs: number;
   private readonly reliableHandlers = new Set<PeerDataHandler>();
@@ -46,6 +63,7 @@ export class WebRTCPeerConnection implements PeerConnection {
 
   constructor(options: WebRTCPeerConnectionOptions) {
     this.peerId = options.peerId;
+    this.role = options.role;
     this.gatheringTimeoutMs = options.iceGatheringTimeoutMs
       ?? DEFAULT_ICE_GATHERING_TIMEOUT_MS;
     this.connection = new RTCPeerConnection({ iceServers: options.iceServers ?? [] });
@@ -69,9 +87,7 @@ export class WebRTCPeerConnection implements PeerConnection {
       throw new Error("Only a host peer can create an offer.");
     }
     const offer = await this.connection.createOffer();
-    await this.connection.setLocalDescription(offer);
-    await this.waitForIceGathering();
-    return this.requireLocalDescription("offer");
+    return this.gatherLocalDescription(offer);
   }
 
   async acceptOffer(offer: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit> {
@@ -81,9 +97,7 @@ export class WebRTCPeerConnection implements PeerConnection {
     }
     await this.connection.setRemoteDescription(offer);
     const answer = await this.connection.createAnswer();
-    await this.connection.setLocalDescription(answer);
-    await this.waitForIceGathering();
-    return this.requireLocalDescription("answer");
+    return this.gatherLocalDescription(answer);
   }
 
   async acceptAnswer(answer: RTCSessionDescriptionInit): Promise<void> {
@@ -126,6 +140,7 @@ export class WebRTCPeerConnection implements PeerConnection {
 
   get status(): WebRTCPeerStatus {
     return {
+      gatheringDiagnostics: this.gatheringDiagnostics,
       connection: this.connection.connectionState,
       iceConnection: this.connection.iceConnectionState,
       iceGathering: this.connection.iceGatheringState,
@@ -137,6 +152,7 @@ export class WebRTCPeerConnection implements PeerConnection {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.cancelGathering?.();
     this.reliableChannel?.close();
     this.realtimeChannel?.close();
     this.connection.close();
@@ -234,32 +250,91 @@ export class WebRTCPeerConnection implements PeerConnection {
     if (this.closed) throw new Error("Peer connection is closed.");
   }
 
-  private waitForIceGathering() {
-    if (this.connection.iceGatheringState === "complete") return Promise.resolve();
-    return new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
-        cleanup();
-        reject(new Error("ICE gathering timed out."));
-      }, this.gatheringTimeoutMs);
-      const onStateChange = () => {
-        if (this.connection.iceGatheringState !== "complete") return;
-        cleanup();
-        resolve();
-      };
-      const cleanup = () => {
-        window.clearTimeout(timeout);
-        this.connection.removeEventListener("icegatheringstatechange", onStateChange);
-      };
-      this.connection.addEventListener("icegatheringstatechange", onStateChange);
-    });
-  }
+  private gatherLocalDescription(description: RTCSessionDescriptionInit): Promise<RTCSessionDescriptionInit> {
+    this.assertActive();
+    if (this.cancelGathering) throw new Error("ICE gathering is already in progress.");
+    const connection = this.connection;
+    const startedAt = performance.now();
+    const serverErrors: Array<{ code: number; url: string }> = [];
 
-  private requireLocalDescription(expectedType: RTCSdpType): RTCSessionDescriptionInit {
-    const description = this.connection.localDescription;
-    if (!description || description.type !== expectedType) {
-      throw new Error(`WebRTC did not produce a complete ${expectedType}.`);
-    }
-    return { type: description.type, sdp: description.sdp };
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let descriptionApplied = false;
+      let completion: IceGatheringCompletion | undefined;
+
+      const finish = (trigger: IceGatheringCompletion | "deadline" | "closed" | "description-error", cause?: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        connection.removeEventListener("icegatheringstatechange", onStateChange);
+        connection.removeEventListener("icecandidate", onCandidate);
+        connection.removeEventListener("icecandidateerror", onCandidateError);
+        this.cancelGathering = undefined;
+
+        const state = connection.iceGatheringState;
+        const local = connection.localDescription;
+        const sdp = local?.type === description.type ? local.sdp : "";
+        const candidates = summarizeIceCandidates(sdp);
+        let reason: IceGatheringOutcome;
+        if (trigger !== "deadline") reason = trigger;
+        else if (state === "complete") reason = "complete";
+        else reason = candidates.total > 0 ? "timeout-snapshot" : "timeout-empty";
+
+        this.gatheringDiagnostics = {
+          elapsedMs: Math.round(performance.now() - startedAt),
+          role: this.role,
+          state,
+          reason,
+          candidates,
+          serverErrors,
+        };
+        if (reason === "closed") reject(new Error("Peer connection is closed."));
+        else if (reason === "description-error") reject(cause);
+        else if (candidates.total > 0) resolve({ type: description.type, sdp });
+        else {
+          const details = serverErrors.length
+            ? ` ICE server errors: ${serverErrors.map(({ code, url }) => `${code} (${url})`).join(", ")}.`
+            : "";
+          reject(new Error(
+            `ICE gathering produced no usable candidates (state: ${state}, result: ${reason}).${details} Check your network connection or try another network, then retry.`,
+          ));
+        }
+        this.emitStatus();
+      };
+
+      const checkCompletion = () => {
+        if (connection.iceGatheringState === "complete") completion = "complete";
+        if (descriptionApplied && completion) finish(completion);
+      };
+      const onStateChange = () => checkCompletion();
+      const onCandidate = (event: RTCPeerConnectionIceEvent) => {
+        if (event.candidate !== null) return;
+        completion ??= "null-candidate";
+        checkCompletion();
+      };
+      const onCandidateError = (event: RTCPeerConnectionIceErrorEvent) => {
+        const url = safeIceServerUrl(event.url);
+        const code = event.errorCode;
+        if (!serverErrors.some((error) => error.code === code && error.url === url)) {
+          serverErrors.push({ code, url });
+        }
+      };
+
+      this.cancelGathering = () => finish("closed");
+      connection.addEventListener("icegatheringstatechange", onStateChange);
+      connection.addEventListener("icecandidate", onCandidate);
+      connection.addEventListener("icecandidateerror", onCandidateError);
+      const timeout = setTimeout(() => finish("deadline"), this.gatheringTimeoutMs);
+
+      try {
+        void connection.setLocalDescription(description).then(() => {
+          descriptionApplied = true;
+          checkCompletion();
+        }, (error: unknown) => finish("description-error", error));
+      } catch (error) {
+        finish("description-error", error);
+      }
+    });
   }
 
   private emitStatus() {

@@ -54,7 +54,7 @@ Diagnostic notation:
   0: 1,                    ; Direct Invite format version
   1: h'...',               ; 128-bit random session ID
   2: 3,                    ; uint32 peer slot
-  3: "v=0...",            ; complete offer SDP, including gathered ICE candidates
+  3: "v=0...",            ; offer SDP, including gathered ICE candidates
   4: h'...',               ; 256-bit random invite secret
   ? 5: 1735689600          ; optional expiry, Unix seconds
 }]
@@ -64,12 +64,12 @@ Diagnostic notation:
   0: 1,
   1: h'...',               ; same session ID
   2: 3,                    ; same peer slot
-  3: "v=0...",            ; complete answer SDP, including gathered ICE candidates
+  3: "v=0...",            ; answer SDP, including gathered ICE candidates
   4: h'...'                ; 256-bit response proof
 }]
 ```
 
-The v1 implementation uses non-trickle ICE: it waits for gathering to complete, then serializes the complete SDP. Candidates are therefore already represented by SDP `a=candidate` lines and are not duplicated as a second field. A future format may add an optional explicit candidate field without changing existing IDs.
+The v1 implementation uses non-trickle ICE: it waits for gathering to complete up to a deadline, then serializes the local SDP. At the deadline it can export a snapshot with usable candidates already present in the data-channel media section, including host candidates for best-effort local connectivity. It rejects SDP with no usable candidates. Candidates are therefore already represented by SDP `a=candidate` lines and are not duplicated as a second field. A future format may add an optional explicit candidate field without changing existing IDs.
 
 The normative schema is [`direct-invite-v1.cddl`](direct-invite-v1.cddl), with permanent assignments in [`direct-invite-registry.md`](direct-invite-registry.md). In summary:
 
@@ -135,7 +135,7 @@ The secret and raw SDP must not be logged. Session IDs and slot IDs are locators
 2. Create a named or unnamed slot.
 3. Generate a random session ID once per host session.
 4. Generate a fresh 256-bit secret for the slot.
-5. Create one `WebRTCPeerConnection` and gather its offer completely.
+5. Create one `WebRTCPeerConnection` and gather ICE candidates for its offer.
 6. Encode and display the invite link.
 7. Mark the slot “waiting for response.”
 
@@ -144,7 +144,7 @@ The secret and raw SDP must not be logged. Session IDs and slot IDs are locators
 1. Open the invite link.
 2. Decode and validate the fragment locally.
 3. Create one client `WebRTCPeerConnection` and apply the offer.
-4. Gather the answer completely.
+4. Gather ICE candidates for the answer.
 5. Compute the response proof.
 6. Encode and display the response link.
 7. Send the response through the same social channel.
@@ -201,4 +201,4 @@ A production Direct Invite session successfully connected iOS Safari on cellular
 1. Measure gathered invite sizes across browsers and networks.
 2. Exercise links through common messaging applications before freezing v1 limits.
 3. Test STUN-only success rates across representative NAT combinations.
-4. Add an injectable TURN provider only from measured connectivity failures.
+4. Measure the optional Cloudflare TURN fallback on networks that block direct connections.

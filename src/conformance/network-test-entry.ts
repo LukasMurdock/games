@@ -54,6 +54,7 @@ import type { GamePayloadCodec } from "../net/protocol/messages";
 import { ClientRuntime } from "../net/runtime/client";
 import { HostRuntime } from "../net/runtime/host";
 import type { GameSimulation } from "../net/runtime/simulation";
+import { getIceServers } from "../net/transport/ice-config";
 import { createMemoryPeerPair } from "../net/transport/memory";
 import type { PeerConnection } from "../net/transport/peer";
 import {
@@ -62,9 +63,6 @@ import {
   type WebRTCPeerStatus,
 } from "../net/transport/webrtc";
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: "stun:stun.cloudflare.com:3478" },
-];
 const IS_DRIVING = new URLSearchParams(window.location.search).get("game") === "driving";
 const CIRCLES_RULESET_ID = Uint8Array.from([
   0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
@@ -250,13 +248,28 @@ function closeCurrent(reason: string, writeLog = true, immediate = false) {
   }
 }
 
-function createClientPeer() {
+function logIceGathering(connection: WebRTCPeerConnection) {
+  let previous: WebRTCPeerStatus["gatheringDiagnostics"];
+  connection.onStatus(({ gatheringDiagnostics }) => {
+    if (!gatheringDiagnostics || gatheringDiagnostics === previous) return;
+    previous = gatheringDiagnostics;
+    const { role, elapsedMs, state, reason, candidates, serverErrors } = gatheringDiagnostics;
+    const types = Object.entries(candidates.byType).map(([type, count]) => `${type}=${count}`).join(", ");
+    const transports = Object.entries(candidates.byTransport)
+      .map(([transport, count]) => `${transport}=${count}`).join(", ");
+    const errors = serverErrors.map(({ code, url }) => `${code} (${url})`).join(", ");
+    log(`ICE gathering (${role}) ${reason} in ${elapsedMs} ms, state=${state}. Candidates: ${types}, ${transports}, mDNS hosts=${candidates.mdnsHosts}. ICE server errors: ${errors || "none"}.`);
+  });
+}
+
+function createClientPeer(iceServers: RTCIceServer[]) {
   closeCurrent("replaced", false, true);
   const connection = new WebRTCPeerConnection({
     peerId: "manual-host",
     role: "client",
-    iceServers: ICE_SERVERS,
+    iceServers,
   });
+  logIceGathering(connection);
   clientPeer = connection;
   role = "client";
   startedAt = performance.now();
@@ -400,6 +413,7 @@ function createHostSlotElements(
 }
 
 async function createHostSlot() {
+  const iceServers = await getIceServers();
   if (role === "host" && hostSlots.size >= 7) {
     throw new Error("The eight-player conformance limit is already reached.");
   }
@@ -411,8 +425,9 @@ async function createHostSlot() {
   const connection = new WebRTCPeerConnection({
     peerId: `direct-client-${id}`,
     role: "host",
-    iceServers: ICE_SERVERS,
+    iceServers,
   });
+  logIceGathering(connection);
   runtime.attach(connection);
   connection.onReliable(() => pumpHostClock(performance.now()));
   connection.onRealtime(() => pumpHostClock(performance.now()));
@@ -586,16 +601,23 @@ async function handleDirectInvite(invite: DirectInvite) {
   }
   directActionTitle.textContent = "Ready to connect";
   directActionStatus.textContent = "Creating a private WebRTC response…";
-  const connection = createClientPeer();
+  const connection = createClientPeer(await getIceServers());
   setConnectionStatus("Gathering ICE");
-  const answer = await connection.acceptOffer({ type: "offer", sdp: invite.offerSdp });
-  if (clientPeer !== connection || !answer.sdp) throw new Error("Client connection was closed.");
-  const response = await createDirectResponse(invite, answer.sdp);
-  const responseUrl = createDirectUrl(baseGameUrl(), encodeResponseFragment(response, directCodec));
-  showDirectActionLink(responseUrl, "Copy response");
-  directActionStatus.textContent = "Send this response link back to the host.";
-  setConnectionStatus("Awaiting host");
-  log("Direct Response link is ready.");
+  try {
+    const answer = await connection.acceptOffer({ type: "offer", sdp: invite.offerSdp });
+    if (clientPeer !== connection || !answer.sdp) throw new Error("Client connection was closed.");
+    const response = await createDirectResponse(invite, answer.sdp);
+    if (clientPeer !== connection) throw new Error("Client connection was closed.");
+    const responseUrl = createDirectUrl(baseGameUrl(), encodeResponseFragment(response, directCodec));
+    showDirectActionLink(responseUrl, "Copy response");
+    directActionStatus.textContent = "Send this response link back to the host.";
+    setConnectionStatus("Awaiting host");
+    log("Direct Response link is ready.");
+  } catch (error) {
+    if (clientPeer === connection) closeCurrent("response failed", false, true);
+    else connection.close();
+    throw error;
+  }
 }
 
 async function handleDirectResponse(response: DirectResponse, fragment: string) {
