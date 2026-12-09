@@ -3,9 +3,10 @@
     "target": "ES2022",
     "module": "ESNext",
     "lib": ["ES2022", "WebWorker"],
-    "types": ["./worker-configuration.d.ts"],
+    "types": ["./.cloudflare/types/index.d.ts"],
     "skipLibCheck": true,
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "moduleDetection": "force",
     "noEmit": true,
@@ -13,5 +14,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["worker", "worker-configuration.d.ts"]
+  "include": ["worker", "cloudflare.config.ts", ".cloudflare/types"]
 }

@@ -12,3 +12,8 @@ __pycache__/
 *.log
 
 audio-references/sources/*.mp4
+
+.dev.vars*
+.env*
+!.env.example
+.cloudflare/

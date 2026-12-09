@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
+    "dev": "cf dev",
+    "build": "cf build",
     "preview": "pnpm run build && vite preview",
-    "deploy": "pnpm run build && wrangler deploy --profile lukasmurdock",
+    "deploy": "cf deploy --profile lukasmurdock",
     "check": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.worker.json",
     "test": "vitest run --config vitest.config.ts",
     "test:network-browser": "node scripts/network-conformance.mjs",
@@ -22,7 +22,7 @@
     "soundtrack:analyze:long:04": "SOUNDTRACK_ID=midnight-vector node scripts/capture-soundtrack-longform.mjs",
     "soundtrack:analyze:long:05": "SOUNDTRACK_ID=glass-circuit node scripts/capture-soundtrack-longform.mjs",
     "soundtrack:profile": "node scripts/profile-soundtrack.mjs",
-    "types:generate": "wrangler types"
+    "types:generate": "cf workers types"
   },
   "dependencies": {
     "cbor2": "2.3.0",
@@ -30,13 +30,13 @@
     "xstate": "6.0.0-beta.11"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.51.1",
+    "@cloudflare/vite-plugin": "^2.0.0",
     "@types/three": "^0.185.4",
+    "cf": "^1.0.0",
     "playwright-core": "^1.62.1",
     "typescript": "^7.0.2",
     "vite": "^8.2.1",
-    "vitest": "^4.1.10",
-    "wrangler": "^4.120.0"
+    "vitest": "^4.1.10"
   },
   "packageManager": "pnpm@11.17.0"
 }

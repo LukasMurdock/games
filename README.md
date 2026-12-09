@@ -13,7 +13,7 @@ pnpm build
 pnpm deploy
 ```
 
-Local deployment uses the `lukasmurdock` Wrangler authentication profile and the account ID declared in `wrangler.jsonc`.
+Local deployment uses the `lukasmurdock` Cloudflare CLI (`cf`) authentication profile and the account ID declared in `cloudflare.config.ts`.
 
 The homepage at `/` is reserved for the real-time demo introducing the game. The driving game is served at `/drive/`, including separate Direct Invite “Drive with friends” Cruise and Chase modes with host-authoritative pause, pursuit, capture, and synchronized map/mode changes. Legacy root multiplayer and direct-invite links are forwarded to `/drive/`. Its private drivetrain tuning surface is at `/drive/labs/dyno/`, production maneuver sound lab is at `/drive/labs/maneuvers/`, and Worker APIs live below `/api/`. The former lab URLs redirect to their Drive-owned locations. Curated source clips, provenance metadata, and spectrogram comparisons live in `audio-references/` and are never included in the client build. Engine synthesis is selected through the data-driven registry in `src/games/drive/audio/engine-types.ts`; the reference-derived turbo I6 remains the production default while additional registrations are explicitly labeled prototypes.
 
